@@ -1,5 +1,5 @@
-# Example sidecar service to run alongside an existing your_spotify V2 stack.
-# Attach this service to your_spotify's MongoDB network and mount a single /data directory.
+# Add this service to your existing your_spotify_v2 Docker Compose stack
+# (make sure it shares the same Docker network as your MongoDB and server containers).
 services:
   importer:
     build: .
@@ -12,13 +12,12 @@ services:
     security_opt: ["no-new-privileges:true"]
     restart: unless-stopped
     environment:
-      IMPORTER_MONGO_URL: mongodb://mongo:27028
-      IMPORTER_MONGO_DB: ysv2_importer_test_sandbox
+      IMPORTER_MONGO_URL: mongodb://mongo:27017
+      IMPORTER_MONGO_DB: your_spotify
       IMPORTER_V2_API: http://server:8080
       IMPORTER_V2_PUBLIC_URL: http://localhost:3000
-      YSV2_SANDBOX_WRITES: "1"
     ports:
-      - "127.0.0.1:8787:8787"
+      - "8787:8787"
     volumes:
       - "./importer-data:/data"
     healthcheck:
