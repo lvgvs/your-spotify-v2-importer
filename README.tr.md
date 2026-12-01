@@ -2,7 +2,7 @@
 
 [English README](README.md) | **Türkçe**
 
-> **Yapay Zekâ Bildirimi:** Bu proje yapay zekâ kullanılarak geliştirilmiştir. İnsan gözetimi yönlendirme, kapsam/güvenlik kararları ve sürüm kararlarından oluşmaktadır; kod tabanı bir insan tarafından satır satır bağımsız olarak incelenmemiştir.
+> **Yapay Zekâ Bildirimi:** Bu proje yapay zekâ kullanılarak geliştirilmiştir. İnsan gözetimi yönlendirme ve kapsam/güvenlik kararlarından oluşmaktadır; kod tabanı bir insan tarafından satır satır bağımsız olarak incelenmemiştir.
 
 Spotify'dan indirdiğiniz **Genişletilmiş Dinleme Geçmişi (Extended Streaming History)** dosyalarını (`my_spotify_data.zip` veya `Streaming_History_Audio_*.json`) **[your_spotify_v2](https://github.com/razday/your_spotify_v2)** ([your_spotify](https://github.com/Yooooomi/your_spotify) forku) kurulumunuza güvenle aktaran self-hosted bir web uygulamasıdır.
 

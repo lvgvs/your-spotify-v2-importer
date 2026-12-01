@@ -2,7 +2,7 @@
 
 **English** | [Türkçe README](README.tr.md)
 
-> **AI Disclosure:** This project was authored using AI. Human oversight has consisted of direction, scope/security decisions, and release decisions; the codebase has not been independently reviewed line by line by a human.
+> **AI Disclosure:** This project was authored using AI. Human oversight has consisted of direction and scope/security decisions; the codebase has not been independently reviewed line by line by a human.
 
 A self-hosted web app for importing your **Spotify Extended Streaming History** (`my_spotify_data.zip` or `Streaming_History_Audio_*.json`) into **[your_spotify_v2](https://github.com/razday/your_spotify_v2)** (a fork of [your_spotify](https://github.com/Yooooomi/your_spotify)).
 
