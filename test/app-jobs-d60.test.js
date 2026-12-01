@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Catalog, documentsFromTrack, minimalTrack, TransientError, SpotifyAuthError } from '../src/app/catalog.js';
 import { Jobs } from '../src/app/jobs.js';
@@ -25,8 +26,7 @@ const dbFor = (tids, photos = true) => {
     structuredClone((data[name] ?? []).filter(d => query.id.$in.includes(d.id))) }) }) };
 };
 async function fixture(t, { tids = [T1], mongo, oauth, route, configured = true } = {}) {
-  assert(process.env.TMPDIR, 'fixture requires configured TMPDIR');
-  const dir = await mkdtemp(join(process.env.TMPDIR, 'app-jobs-d60-'));
+  const dir = await mkdtemp(join(process.env.TMPDIR || tmpdir(), 'app-jobs-d60-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const calls = [], waits = [], logs = [];
   let clock = Date.parse('2026-01-01T00:00:00Z');
