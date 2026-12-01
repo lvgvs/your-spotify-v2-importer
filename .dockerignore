@@ -1,0 +1,10 @@
+.git
+node_modules
+test
+data
+.env
+.env.*
+*.log
+README.md
+LICENSE
+compose.example.yaml
