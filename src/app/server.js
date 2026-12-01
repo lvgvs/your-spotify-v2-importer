@@ -15,7 +15,7 @@ const fail=(status,code)=>Object.assign(Error(code),{status,code});
 async function readBody(req,limit){const chunks=[];let n=0;for await(const c of req){n+=c.length;if(n>limit)throw fail(413,'TOO_LARGE');chunks.push(c);}return Buffer.concat(chunks);}
 async function readJSONBody(req){const b=await readBody(req,64*1024);try{return JSON.parse(b.toString('utf8')||'{}');}catch{throw fail(400,'BAD_JSON');}}
 // Public view of a job: never includes raw rows or secrets.
-const view=j=>({id:j.id,state:j.state,phase:j.phase??null,progress:j.progress??null,user:j.owner,username:j.username,account:j.account,createdAt:j.createdAt,updatedAt:j.updatedAt,files:j.files,analysis:j.analysis??null,fetch:j.fetch??null,prepared:j.prepared?{...j.prepared,skipped:j.prepared.skipped?.slice(0,1000)}:null,backup:j.backup??null,importResult:j.importResult??null,verification:j.verification??null,undoResult:j.undoResult??null,restoreResult:j.restoreResult??null,error:j.error??null});
+const view=j=>({id:j.id,state:j.state,phase:j.phase??null,progress:j.progress??null,user:j.owner,username:j.username,account:j.account,createdAt:j.createdAt,updatedAt:j.updatedAt,files:j.files,analysis:j.analysis??null,fetch:j.fetch??null,prepared:j.prepared?{...j.prepared,skipped:j.prepared.skipped?.slice(0,1000)}:null,backup:j.backup??null,backupDeletedAt:j.backupDeletedAt??null,importResult:j.importResult??null,verification:j.verification??null,undoResult:j.undoResult??null,restoreResult:j.restoreResult??null,error:j.error??null});
 
 export function createApp({jobs,catalog,mongo,settingsDir,webDir,v2PublicUrl,oauth=null,log=()=>{}}){
  const settingsPath=join(settingsDir,'spotify.json');
@@ -85,6 +85,7 @@ export function createApp({jobs,catalog,mongo,settingsDir,webDir,v2PublicUrl,oau
  route('GET',/^\/api\/jobs\/([a-f0-9-]{36})$/,async(req,res,[id])=>send(res,200,view(await jobs.get('*',id))));
  route('GET',/^\/api\/jobs\/([a-f0-9-]{36})\/preflight$/,async(req,res,[id])=>send(res,200,await jobs.preflight('*',id)));
  route('DELETE',/^\/api\/jobs\/([a-f0-9-]{36})$/,async(req,res,[id])=>{await jobs.remove('*',id);send(res,200,{ok:true});});
+ route('DELETE',/^\/api\/jobs\/([a-f0-9-]{36})\/backup$/,async(req,res,[id])=>send(res,200,view(await jobs.deleteBackup('*',id))));
  route('PUT',/^\/api\/jobs\/([a-f0-9-]{36})\/files\/([^/]+)$/,async(req,res,[id,name])=>{const body=await readBody(req,MAX_UPLOAD);if(!body.length)throw fail(400,'EMPTY_FILE');send(res,200,view(await jobs.addFile('*',id,decodeURIComponent(name),body)));});
  route('DELETE',/^\/api\/jobs\/([a-f0-9-]{36})\/files\/([^/]+)$/,async(req,res,[id,name])=>send(res,200,view(await jobs.removeFile('*',id,decodeURIComponent(name)))));
  for(const [action,fn] of [['analyze','analyze'],['lookup','startFetch'],['pause','pause'],['prepare','prepare'],['start-import','startImport'],['verify','verify'],['undo','undo'],['restore','restore']])

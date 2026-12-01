@@ -23,7 +23,7 @@ const T={
   backingUp:'Backing up',importingNow:'Importing…',restartTitle:'Import done — now start your_spotify again',restartText:'Start the your_spotify server container again, wait until its web page opens, then press the button below. The importer checks that nothing was removed by your_spotify’s startup cleanup.',
   startedBtn:'I started it — check now',notRunning:'your_spotify does not answer yet. Wait a moment and try again.',
   verifiedTitle:'Imported and verified',doneText:'plays were added to your_spotify.',already:'were already there',skippedN:'plays skipped (songs not on Spotify)',
-  backupMade:'Backup taken before import',undo:'Undo this import',undoQ:'Remove every play this import added? Stop the your_spotify server first.',restore:'Restore the backup',restoreQ:'Put the whole your_spotify database back exactly as it was before this import? Stop the your_spotify server first.',
+  backupMade:'Backup taken before import',deleteBackup:'Delete backup',deleteBackupQ:'Delete this pre-import database backup to free disk space? Full restore will no longer be available for this import (Undo remains available).',backupDeleted:'Pre-import backup deleted',undo:'Undo this import',undoQ:'Remove every play this import added? Stop the your_spotify server first.',restore:'Restore the backup',restoreQ:'Put the whole your_spotify database back exactly as it was before this import? Stop the your_spotify server first.',
   undone:'Import undone',undoneText:'plays removed.',restored:'Backup restored',restoredText:'your_spotify is back exactly as before this import. Start its server again.',
   recoverTitle:'Something went wrong',recoverText:'Nothing is lost: a full backup was taken before importing. Stop the your_spotify server, then Undo (removes only this import) or Restore (puts the whole database back).',
   verifyFailed:'The check after restart found a problem',back:'Back to list',
@@ -53,7 +53,7 @@ const T={
   backingUp:'Yedekleniyor',importingNow:'Aktarılıyor…',restartTitle:'Aktarım bitti — şimdi your_spotify\'ı yeniden başlatın',restartText:'your_spotify sunucu kapsayıcısını yeniden başlatın, web sayfası açılana kadar bekleyin, sonra aşağıdaki düğmeye basın. Aktarıcı, your_spotify\'ın açılış temizliğinin hiçbir şey silmediğini kontrol eder.',
   startedBtn:'Başlattım — şimdi kontrol et',notRunning:'your_spotify henüz yanıt vermiyor. Biraz bekleyip tekrar deneyin.',
   verifiedTitle:'Aktarıldı ve doğrulandı',doneText:'dinleme your_spotify\'a eklendi.',already:'zaten vardı',skippedN:'dinleme atlandı (Spotify\'da olmayan şarkılar)',
-  backupMade:'Aktarım öncesi alınan yedek',undo:'Bu aktarımı geri al',undoQ:'Bu aktarımın eklediği tüm dinlemeler silinsin mi? Önce your_spotify sunucusunu durdurun.',restore:'Yedeği geri yükle',restoreQ:'your_spotify veritabanının tamamı bu aktarımdan önceki haline döndürülsün mü? Önce your_spotify sunucusunu durdurun.',
+  backupMade:'Aktarım öncesi alınan yedek',deleteBackup:'Yedeği sil',deleteBackupQ:'Disk alanı açmak için aktarım öncesi alınan bu veritabanı yedeği silinsin mi? Bu iş için tam yedekten geri yükleme artık yapılamaz (Geri Al seçeneği korunur).',backupDeleted:'Aktarım öncesi yedek silindi',undo:'Bu aktarımı geri al',undoQ:'Bu aktarımın eklediği tüm dinlemeler silinsin mi? Önce your_spotify sunucusunu durdurun.',restore:'Yedeği geri yükle',restoreQ:'your_spotify veritabanının tamamı bu aktarımdan önceki haline döndürülsün mü? Önce your_spotify sunucusunu durdurun.',
   undone:'Aktarım geri alındı',undoneText:'dinleme silindi.',restored:'Yedek geri yüklendi',restoredText:'your_spotify bu aktarımdan önceki haline döndü. Sunucusunu yeniden başlatın.',
   recoverTitle:'Bir sorun oluştu',recoverText:'Hiçbir şey kaybolmadı: aktarımdan önce tam yedek alındı. your_spotify sunucusunu durdurun, sonra Geri Al (yalnızca bu aktarımı kaldırır) ya da Geri Yükle (veritabanının tamamını geri koyar).',
   verifyFailed:'Yeniden başlatma sonrası kontrol bir sorun buldu',back:'Listeye dön',
@@ -247,11 +247,21 @@ function recoveryButtons(j){
 async function recover(j,action,q){if(!confirm(t(q)))return;render(h('div',{class:'card center'},h('span',{class:'spin'})));let fl;try{await api('POST',`jobs/${j.id}/${action}`);}catch(x){fl=x.code==='SERVER_RUNNING'?t('running'):errText(x);}showJob(j.id,fl);}
 function doneView(j,flash){
  const r=j.importResult;
+ const backupRow=j.backup
+  ?h('div',{class:'row spread',style:'margin-bottom:8px'},
+   h('span',{class:'muted'},`${t('backupMade')}: ${j.backup.id} · ${sz(j.backup.bytes)}`),
+   h('button',{class:'ghost',onclick:async e=>{
+    if(!confirm(t('deleteBackupQ')))return;
+    e.target.disabled=true;
+    try{await api('DELETE',`jobs/${j.id}/backup`);showJob(j.id);}
+    catch(x){alert(errText(x));e.target.disabled=false;}
+   }},t('deleteBackup')))
+  :(j.backupDeletedAt?h('p',{class:'muted'},`${t('backupDeleted')} · ${df(j.backupDeletedAt)}`):null);
  render(backLink(),h('div',{class:'card hero'},...errorNote(j,flash),h('div',{class:'big'},nf(r.newPlays)),h('h1',{},t('verifiedTitle')),forLine(j),
   h('p',{},`${nf(r.newPlays)} ${t('doneText')}`+(r.alreadyPresent?` ${nf(r.alreadyPresent)} ${t('already')}.`:'')),
   r.skippedPlays?h('p',{class:'note warn',style:'text-align:left'},`${nf(r.skippedPlays)} ${t('skippedN')}`):null,
   h('div',{class:'row',style:'justify-content:center;margin-top:10px'},status.yourSpotifyUrl?h('a',{class:'btn',href:status.yourSpotifyUrl,target:'_blank',rel:'noopener'},t('openV2')+' ↗'):null)),
-  h('div',{class:'card'},skippedList(j.prepared),j.backup?h('p',{class:'muted'},`${t('backupMade')}: ${j.backup.id} · ${sz(j.backup.bytes)}`):null,recoveryButtons(j)));
+  h('div',{class:'card'},skippedList(j.prepared),backupRow,recoveryButtons(j)));
 }
 function recoverView(j,flash){
  render(backLink(),h('div',{class:'card'},h('h2',{},j.state==='verify_failed'?t('verifyFailed'):t('recoverTitle')),forLine(j),...errorNote(j,flash),

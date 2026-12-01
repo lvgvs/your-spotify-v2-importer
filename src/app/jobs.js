@@ -380,4 +380,16 @@ export class Jobs{
   });
  }
  async remove(owner,id){const job=await this.get(owner,id);if(['fetching','importing'].includes(job.state))throw fail(409,'BUSY');if(['imported','verified','verify_failed'].includes(job.state))throw fail(409,'IMPORTED');await rm(this._path(id),{recursive:true,force:true});this.cache.delete(id);}
+ // Delete the pre-import database backup once an import is verified (or already undone/restored).
+ async deleteBackup(owner,id){
+  return this._exclusive(async()=>{
+   const job=await this.get(owner,id);
+   if(!['verified','undone','restored'].includes(job.state))throw fail(409,'WRONG_STATE');
+   const backupId=job.backup?.id;
+   if(typeof backupId!=='string'||!/^[A-Za-z0-9._-]+$/.test(backupId)||backupId==='.'||backupId==='..')throw fail(404,'NO_BACKUP');
+   await rm(join(this.backupsDir,backupId),{recursive:true,force:true});
+   job.backup=null;job.backupDeletedAt=iso(this.now());
+   return this._write(job);
+  });
+ }
 }

@@ -2,7 +2,7 @@
 // No live MongoDB: a stub mongo; real Catalog/SpotifyOAuth/Jobs in TMPDIR with fake fetchImpl.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp,rm,writeFile,mkdir} from 'node:fs/promises';
+import {mkdtemp,rm,writeFile,mkdir,access} from 'node:fs/promises';
 import {join} from 'node:path';
 import {execFileSync} from 'node:child_process';
 import {readFile} from 'node:fs/promises';
@@ -141,8 +141,47 @@ test('web/app/app.js parses cleanly and contains no innerHTML',async t=>{
  execFileSync(process.execPath,['--check',file],{stdio:'pipe'});
  const src=await readFile(file,'utf8');
  assert(!/\.innerHTML\b/.test(src),'no innerHTML usage');
- // EN and TR carry the OAuth + quota strings.
- for(const lang of ['en','tr'])for(const k of ['oauthTitle','oauthOptional','oauthConnect','oauthFinish','oauthDisconnect','libPrefill','waitingQuota'])assert(src.includes(k+':'),`${lang} ${k}`);
+ // EN and TR carry the OAuth + quota + backup-delete strings.
+ for(const lang of ['en','tr'])for(const k of ['oauthTitle','oauthOptional','oauthConnect','oauthFinish','oauthDisconnect','libPrefill','waitingQuota','deleteBackup','deleteBackupQ','backupDeleted'])assert(src.includes(k+':'),`${lang} ${k}`);
  for(const code of ['OAUTH_BAD_CALLBACK','OAUTH_DENIED','OAUTH_INVALID_STATE','OAUTH_BAD_REDIRECT','OAUTH_UNAVAILABLE','SPOTIFY_OAUTH_EXPIRED'])
   assert(src.includes(code+':'),code);
+});
+
+test('delete backup: CSRF enforced, refused before verified, removes backup dir once verified',async t=>{
+ const d=await scratch(t);
+ const backupsDir=join(d,'backups');
+ const catalog=await Catalog.open({dir:join(d,'catalog'),fetchImpl:async()=>new Response('{}',{status:200}),credentials:async()=>null,paceMs:0});
+ const jobs=await Jobs.open({dir:join(d,'jobs'),backupsDir,catalog,mongo:stubMongo,v2Api:'http://127.0.0.1:9'});
+ const server=createApp({jobs,catalog,mongo:stubMongo,settingsDir:join(d,'settings'),webDir:join(d,'web'),v2PublicUrl:null});
+ await new Promise((ok,err)=>{server.once('error',err);server.listen(0,'127.0.0.1',ok);});
+ t.after(()=>new Promise(ok=>server.close(ok)));
+ const base=`http://127.0.0.1:${server.address().port}`;
+
+ const job=await jobs.create({owner:'a'.repeat(24),username:'u',account:'acct'});
+ const bId='backup-2026-11-30-test';
+ const bDir=join(backupsDir,bId);
+ await mkdir(bDir,{recursive:true});
+ await writeFile(join(bDir,'manifest.json'),'{}');
+ job.state='imported';job.backup={id:bId,bytes:1234,collections:5};await jobs._write(job);
+
+ // Missing CSRF header -> 403
+ const noCsrf=await call(base,'DELETE',`/api/jobs/${job.id}/backup`,{csrf:false});
+ assert.equal(noCsrf.status,403);
+
+ // Refused while still 'imported' (not yet verified)
+ const tooEarly=await call(base,'DELETE',`/api/jobs/${job.id}/backup`);
+ assert.equal(tooEarly.status,409);assert.equal(tooEarly.json.error,'WRONG_STATE');
+ await access(bDir); // backup still on disk
+
+ // Allowed once verified
+ job.state='verified';await jobs._write(job);
+ const ok=await call(base,'DELETE',`/api/jobs/${job.id}/backup`);
+ assert.equal(ok.status,200);
+ assert.equal(ok.json.backup,null);
+ assert.equal(typeof ok.json.backupDeletedAt,'string');
+ await assert.rejects(access(bDir),/ENOENT/);
+
+ // Second delete -> 404 NO_BACKUP
+ const again=await call(base,'DELETE',`/api/jobs/${job.id}/backup`);
+ assert.equal(again.status,404);assert.equal(again.json.error,'NO_BACKUP');
 });
