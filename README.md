@@ -30,18 +30,15 @@ Spotify removed batch track/artist lookup endpoints in Development Mode, which m
 
 ## Quick Start (Docker)
 
-1. Clone this repository and build the image:
-   ```bash
-   git clone https://github.com/lvgvs/your-spotify-v2-importer.git
-   cd your-spotify-v2-importer
-   docker build -t your-spotify-v2-importer:local .
-   ```
-2. Create a data folder for the importer's cache, jobs, settings, and pre-import backups (owned by UID `1000`):
+1. Create a data folder for the importer's cache, jobs, settings, and pre-import backups (owned by UID `1000`):
    ```bash
    mkdir -p ./importer-data && chmod 700 ./importer-data
    ```
-3. Add the `importer` service from [`compose.example.yaml`](compose.example.yaml) to your `your_spotify_v2` Docker Compose stack (connected to the same network as your MongoDB and `server` containers), adjust `IMPORTER_MONGO_URL`, `IMPORTER_MONGO_DB`, and `IMPORTER_V2_PUBLIC_URL` to match your setup, and start it.
-4. Open `http://<your-server>:8787` in your browser and follow the on-screen steps.
+2. Add the `importer` service from [`compose.example.yaml`](compose.example.yaml) (`ghcr.io/lvgvs/your-spotify-v2-importer:latest`, supports both `amd64` and `arm64`) to your `your_spotify_v2` Docker Compose stack (connected to the same network as your MongoDB and `server` containers), adjust `IMPORTER_MONGO_URL`, `IMPORTER_MONGO_DB`, and `IMPORTER_V2_PUBLIC_URL` to match your setup, and start it:
+   ```bash
+   docker compose up -d importer
+   ```
+3. Open `http://<your-server>:8787` in your browser and follow the on-screen steps.
 
 ### Environment Variables
 

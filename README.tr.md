@@ -30,18 +30,15 @@ Spotify, Geliştirici Modu'nda (Development Mode) toplu şarkı/sanatçı sorgu 
 
 ## Hızlı Başlangıç (Docker)
 
-1. Depoyu klonlayın ve imajı oluşturun:
-   ```bash
-   git clone https://github.com/lvgvs/your-spotify-v2-importer.git
-   cd your-spotify-v2-importer
-   docker build -t your-spotify-v2-importer:local .
-   ```
-2. Önbellek, işler, ayarlar ve aktarım öncesi yedekler için bir veri klasörü oluşturun (UID `1000` sahipliğinde):
+1. Önbellek, işler, ayarlar ve aktarım öncesi yedekler için bir veri klasörü oluşturun (UID `1000` sahipliğinde):
    ```bash
    mkdir -p ./importer-data && chmod 700 ./importer-data
    ```
-3. [`compose.example.yaml`](compose.example.yaml) dosyasındaki `importer` servisini mevcut `your_spotify_v2` Docker Compose dosyanıza ekleyin (MongoDB ve `server` kapsayıcılarıyla aynı Docker ağına bağlı olacak şekilde). `IMPORTER_MONGO_URL`, `IMPORTER_MONGO_DB` ve `IMPORTER_V2_PUBLIC_URL` değişkenlerini kendi kurulumunuza göre düzenleyip başlatın.
-4. Tarayıcıdan `http://<sunucunuz>:8787` adresini açın ve ekrandaki adımları izleyin.
+2. [`compose.example.yaml`](compose.example.yaml) dosyasındaki `importer` servisini (`ghcr.io/lvgvs/your-spotify-v2-importer:latest`, hem `amd64` hem `arm64` destekli) mevcut `your_spotify_v2` Docker Compose dosyanıza ekleyin (MongoDB ve `server` kapsayıcılarıyla aynı Docker ağına bağlı olacak şekilde). `IMPORTER_MONGO_URL`, `IMPORTER_MONGO_DB` ve `IMPORTER_V2_PUBLIC_URL` değişkenlerini kendi kurulumunuza göre düzenleyip başlatın:
+   ```bash
+   docker compose up -d importer
+   ```
+3. Tarayıcıdan `http://<sunucunuz>:8787` adresini açın ve ekrandaki adımları izleyin.
 
 ### Ortam Değişkenleri
 

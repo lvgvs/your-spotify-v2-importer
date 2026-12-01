@@ -2,8 +2,7 @@
 # (make sure it shares the same Docker network as your MongoDB and server containers).
 services:
   importer:
-    build: .
-    image: your-spotify-v2-importer:local
+    image: ghcr.io/lvgvs/your-spotify-v2-importer:latest
     init: true
     user: node
     read_only: true

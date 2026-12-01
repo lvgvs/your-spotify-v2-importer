@@ -1,1 +1,16 @@
-{"name":"your-spotify-v2-history-importer","version":"0.1.0","private":true,"type":"module","engines":{"node":">=22"},"scripts":{"test":"node --test test/*.test.js","test:integration":"YSV2_TEST_MONGO=1 node --test test/integration.test.js","test:v2":"YSV2_TEST_V2=1 node --test test/v2-source.test.js","test:all":"YSV2_TEST_MONGO=1 YSV2_TEST_V2=1 node --test test/*.test.js"},"dependencies":{"fs-ext":"2.1.1","mongodb":"6.21.0","parse5":"8.0.1"},"devDependencies":{"mongoose":"9.7.1","typescript":"5.9.3"}}
+{
+  "name": "your-spotify-v2-importer",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node scripts/importer-app.mjs",
+    "test": "node --test test/*.test.js"
+  },
+  "dependencies": {
+    "mongodb": "6.21.0"
+  }
+}
