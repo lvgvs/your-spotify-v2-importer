@@ -148,6 +148,7 @@ export class Jobs{
    return true;
   };
   // User authorization is optional; failures here fall back to app credentials.
+  const lookupTotal=Math.max(job.analysis?.toLookUp??missing.length,missing.length);
   if(missing.length>0&&this.oauth){
    try{
     const accessToken=await this.oauth.getAccessToken().catch(()=>null),meId=this.oauth.getUserId?.();
@@ -155,7 +156,7 @@ export class Jobs{
      const neededTrackIds=new Set(missing),neededArtistIds=new Set();
      for(const x of ids){const r=await this.catalog.getTrackRecord(x);if(r?.status==='ok')for(const a of r.documents.artists)if(!await this.catalog.getArtistRecord(a.id))neededArtistIds.add(a.id);}
      if(await stopped())return;
-     job=await this._read(id);job.fetch={...job.fetch,phase:'library',libraryTracksMatched:0,libraryArtistsMatched:0};await this._write(job);
+     job=await this._read(id);job.fetch={...job.fetch,phase:'library',tracksTotal:lookupTotal,tracksDone:Math.max(0,lookupTotal-neededTrackIds.size),libraryTracksMatched:0,libraryArtistsMatched:0};await this._write(job);
      for(;;){
       if(await stopped())return;
       let progress=Promise.resolve(),progressError=null;
@@ -168,12 +169,13 @@ export class Jobs{
          progress=progress.then(async()=>{
           job=await this._read(id);if(job.state!=='fetching'||this.stopRequested.has(id))return;
           job.fetch.libraryTracksMatched=tracksBefore+p.tracksMatched;job.fetch.libraryArtistsMatched=artistsBefore+p.artistsMatched;
+          job.fetch.tracksTotal=lookupTotal;job.fetch.tracksDone=Math.max(0,lookupTotal-neededTrackIds.size);
           delete job.fetch.waitingUntil;delete job.fetch.waitingReason;await this._write(job);
          }).catch(e=>{progressError=e;});
          await progress;
         }});
        await progress;if(progressError)throw progressError;
-       job=await this._read(id);delete job.fetch.waitingUntil;delete job.fetch.waitingReason;await this._write(job);
+       job=await this._read(id);job.fetch.tracksTotal=lookupTotal;job.fetch.tracksDone=Math.max(0,lookupTotal-neededTrackIds.size);delete job.fetch.waitingUntil;delete job.fetch.waitingReason;await this._write(job);
        break;
       }catch(e){
        await progress;
@@ -191,10 +193,10 @@ export class Jobs{
    if(await stopped())return;
    known=await this.catalog.knownTrackIds();missing=ids.filter(x=>!known.has(x));
   }
-  const lookupTotal=Math.max(job.analysis?.toLookUp??missing.length,missing.length);
+  const finalLookupTotal=Math.max(lookupTotal,missing.length);
   const uncachedSet=new Set(missing),{groups,singles}=groupTracksByAlbum(h.events,uncachedSet);
   if(await stopped())return;
-  job=await this._read(id);job.fetch={...job.fetch,phase:'tracks',tracksTotal:lookupTotal,tracksDone:Math.max(0,lookupTotal-uncachedSet.size)};await this._write(job);
+  job=await this._read(id);job.fetch={...job.fetch,phase:'tracks',tracksTotal:finalLookupTotal,tracksDone:Math.max(0,finalLookupTotal-uncachedSet.size)};await this._write(job);
   for(const group of groups){
    const groupRemaining=new Set(group.filter(x=>uncachedSet.has(x)));
    if(groupRemaining.size<3)continue;
@@ -205,10 +207,10 @@ export class Jobs{
    if(seedRec?.status==='ok'&&seedRec.observation?.album?.total_tracks>1&&groupRemaining.size>=2){
     if(!await runCall(()=>this.catalog.fetchAlbumTracks(seedRec.observation.album,uncachedSet,{groupRemainingIds:groupRemaining})))return;
    }
-   job=await this._read(id);job.fetch.tracksDone=Math.max(0,lookupTotal-uncachedSet.size);delete job.fetch.waitingUntil;delete job.fetch.waitingReason;await this._write(job);
+   job=await this._read(id);job.fetch.tracksDone=Math.max(0,finalLookupTotal-uncachedSet.size);delete job.fetch.waitingUntil;delete job.fetch.waitingReason;await this._write(job);
   }
   const remaining=[...new Set([...singles,...uncachedSet])].filter(x=>uncachedSet.has(x));
-  if(!await step(remaining,async x=>{await this.catalog.fetchTrack(x);uncachedSet.delete(x);},'tracks',Math.max(0,lookupTotal-remaining.length),lookupTotal))return;
+  if(remaining.length&&!await step(remaining,async x=>{await this.catalog.fetchTrack(x);uncachedSet.delete(x);},'tracks',Math.max(0,finalLookupTotal-remaining.length),finalLookupTotal))return;
   // Optional details, only when Spotify access is configured: album covers missing
   // from seeded (pre-verified) songs, then artist pictures.
   const canSpotify=typeof this.catalog.hasCredentials==='function'?await this.catalog.hasCredentials():false;

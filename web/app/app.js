@@ -73,9 +73,9 @@ async function api(method,path,body,raw){
  const data=await r.json().catch(()=>({}));if(!r.ok){const e=new Error(data.error||'ERROR');e.code=data.error;e.status=r.status;throw e;}return data;
 }
 const errText=e=>T.en.err[e?.code]?t('err.'+e.code):(e?.code||e?.message||'Error');
-let status=null,current=null,poll=null;
+let status=null,current=null,poll=null,liveView=null;
 const main=()=>$('#main');
-function render(...nodes){clearTimeout(poll);main().replaceChildren(...nodes);}
+function render(...nodes){clearTimeout(poll);liveView=null;main().replaceChildren(...nodes);}
 function applyStatic(){document.documentElement.lang=lang;for(const e of document.querySelectorAll('[data-t]'))e.textContent=t(e.dataset.t);$('#lang').textContent=lang==='en'?'TR':'EN';document.title=t('appName')+' · your_spotify';}
 $('#lang').onclick=()=>{lang=lang==='en'?'tr':'en';localStorage.setItem('lang',lang);applyStatic();route();};
 async function start(){
@@ -131,6 +131,7 @@ async function uploadFiles(id,files){
  await showJob(id,lastErr);
 }
 async function showJob(id,flash){
+ clearTimeout(poll);
  let j;try{j=await api('GET','jobs/'+id);}catch{current=null;return listView();}
  const view=({uploading:uploadView,analyzing:busyView,analyzed:checkView,fetching:fetchView,paused:fetchView,fetch_blocked:fetchView,reviewed:busyView,ready:readyView,importing:importingView,imported:restartView,verified:doneView,verify_failed:recoverView,failed:recoverView,undone:undoneView,restored:restoredView})[j.state]??recoverView;
  view(j,flash);
@@ -145,7 +146,11 @@ function uploadView(j,flash){
   h('div',{class:'row spread',style:'margin-top:16px'},deleteJobBtn(j),
    h('button',{disabled:!j.files.length,onclick:async e=>{e.target.disabled=true;try{await api('POST',`jobs/${j.id}/analyze`);}catch(x){err.textContent=errText(x);}showJob(j.id);}},t('continue')+' →')),err));
 }
-function busyView(j){render(steps(j.state==='analyzing'?2:3),h('div',{class:'card center'},h('div',{class:'row',style:'justify-content:center'},h('span',{class:'spin'}),h('span',{},t('loading')))));}
+function busyView(j){
+ if(liveView?.type==='busy'&&liveView.id===j.id&&liveView.state===j.state&&liveView.lang===lang)return;
+ render(steps(j.state==='analyzing'?2:3),h('div',{class:'card center'},h('div',{class:'row',style:'justify-content:center'},h('span',{class:'spin'}),h('span',{},t('loading')))));
+ liveView={type:'busy',id:j.id,state:j.state,lang};
+}
 function stat(n,l,big){return h('div',{class:'stat'+(big?' big':'')},h('div',{class:'n'},n),h('div',{class:'l'},l));}
 function spotifyBox(onSaved){
  if(status.spotify.configured){const box=h('div',{class:'note'},'✓ '+t('spConnected')+' ',h('button',{class:'ghost',style:'margin-left:8px',onclick:()=>box.replaceWith(spotifyForm(onSaved))},t('change')));return box;}
@@ -190,17 +195,34 @@ function checkView(j,flash){
   a.toLookUp>0&&status.spotify.configured?oauthBox(()=>showJob(j.id)):null,h('div',{class:'row spread',style:'margin-top:12px'},deleteJobBtn(j),go)));
 }
 function fetchView(j){
- const f=j.fetch??{},pct=(d,tot)=>tot?Math.round(100*(d??0)/tot):100;
- const bar=(label,d,tot)=>h('div',{},h('div',{class:'row spread'},h('span',{},label),h('span',{class:'muted'},`${nf(d)} / ${nf(tot)}`)),h('div',{class:'bar'},h('i',{style:`width:${pct(d,tot)}%`})));
+ const f=j.fetch??{},pct=(d,tot)=>tot?Math.min(100,Math.round(100*(d??0)/tot)):100;
  const running=j.state==='fetching';
+ const tracksTotal=f.tracksTotal??j.analysis?.toLookUp??0;
+ const tracksDone=Math.max(f.tracksDone??0,f.phase==='library'?(f.libraryTracksMatched??0):0);
+ const waitText=()=>f.waitingUntil&&running?`${f.waitingReason==='QUOTA_EXCEEDED'?t('waitingQuota'):t('waiting')} ${new Date(f.waitingUntil).toLocaleString(lang==='tr'?'tr-TR':'en-GB',{weekday:'short',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})}`:'';
+ const showLib=f.phase==='library'||f.libraryTracksMatched>0||f.libraryArtistsMatched>0;
+ if(liveView?.type==='fetch'&&liveView.id===j.id&&liveView.state===j.state&&liveView.lang===lang){
+  const setBar=(b,d,tot,show)=>{b.wrap.classList.toggle('hidden',!show);b.cnt.textContent=`${nf(d)} / ${nf(tot)}`;b.fill.style.width=`${pct(d,tot)}%`;};
+  setBar(liveView.tracks,tracksDone,tracksTotal,true);
+  setBar(liveView.covers,f.coversDone??0,f.coversTotal??0,Boolean(f.coversTotal));
+  setBar(liveView.artists,f.artistsDone??0,f.artistsTotal??0,Boolean(f.artistsTotal));
+  liveView.lib.classList.toggle('hidden',!showLib);if(showLib)liveView.lib.textContent=libNote(f);
+  const wt=waitText();liveView.wait.classList.toggle('hidden',!wt);if(wt)liveView.wait.textContent=wt;
+  return;
+ }
+ const mkBar=(label,d,tot,show)=>{const cnt=h('span',{class:'muted'},`${nf(d)} / ${nf(tot)}`),fill=h('i',{style:`width:${pct(d,tot)}%`}),wrap=h('div',{class:show?'':'hidden'},h('div',{class:'row spread'},h('span',{},label),cnt),h('div',{class:'bar'},fill));return {wrap,cnt,fill};};
+ const tracks=mkBar(t('fetchTracks'),tracksDone,tracksTotal,true);
+ const covers=mkBar(t('fetchCovers'),f.coversDone??0,f.coversTotal??0,Boolean(f.coversTotal));
+ const artists=mkBar(t('fetchArtists'),f.artistsDone??0,f.artistsTotal??0,Boolean(f.artistsTotal));
+ const lib=h('p',{class:'note'+(showLib?'':' hidden')},showLib?libNote(f):'');
+ const wt=waitText(),wait=h('p',{class:'note warn'+(wt?'':' hidden')},wt);
  render(backLink(),steps(3),h('div',{class:'card'},forLine(j),
   h('h2',{},running?h('span',{class:'row'},h('span',{class:'spin'}),t('fetching')):j.state==='paused'?t('paused'):t('blocked')+' '+errText(j.error)),
-  bar(t('fetchTracks'),f.tracksDone??0,f.tracksTotal??j.analysis?.toLookUp??0),f.coversTotal?bar(t('fetchCovers'),f.coversDone??0,f.coversTotal):null,f.artistsTotal?bar(t('fetchArtists'),f.artistsDone??0,f.artistsTotal):null,
-  (f.phase==='library'||f.libraryTracksMatched>0||f.libraryArtistsMatched>0)?h('p',{class:'note'},libNote(f)):null,
-  f.waitingUntil&&running?h('p',{class:'note warn'},`${f.waitingReason==='QUOTA_EXCEEDED'?t('waitingQuota'):t('waiting')} ${new Date(f.waitingUntil).toLocaleString(lang==='tr'?'tr-TR':'en-GB',{weekday:'short',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})}`):null,
+  tracks.wrap,covers.wrap,artists.wrap,lib,wait,
   j.state==='fetch_blocked'&&['SPOTIFY_NOT_CONFIGURED','SPOTIFY_CREDENTIALS_REJECTED','SPOTIFY_ACCESS_DENIED'].includes(j.error?.code)?spotifyBox(()=>showJob(j.id)):null,
   running?h('p',{class:'muted'},t('canLeave')):null,
   h('div',{class:'row spread'},running?h('span'):deleteJobBtn(j),running?h('button',{class:'ghost',onclick:async()=>{await api('POST',`jobs/${j.id}/pause`);showJob(j.id);}},t('pause')):h('button',{onclick:async()=>{try{await api('POST',`jobs/${j.id}/lookup`);}catch(x){alert(errText(x));}showJob(j.id);}},t('resume')))));
+ liveView={type:'fetch',id:j.id,state:j.state,lang,tracks,covers,artists,lib,wait};
 }
 function skippedList(p){
  if(!p?.skippedTracks)return null;
