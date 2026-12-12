@@ -24,7 +24,7 @@ const T={
   startedBtn:'I started it — check now',notRunning:'your_spotify does not answer yet. Wait a moment and try again.',
   verifiedTitle:'Imported and verified',doneText:'plays were added to your_spotify.',already:'were already there',skippedN:'plays skipped (songs not on Spotify)',
   backupMade:'Backup taken before import',deleteBackup:'Delete backup',deleteBackupQ:'Delete this pre-import database backup to free disk space? Full restore will no longer be available for this import (Undo remains available).',backupDeleted:'Pre-import backup deleted',undo:'Undo this import',undoQ:'Remove every play this import added? Stop the your_spotify server first.',restore:'Restore the backup',restoreQ:'Put the whole your_spotify database back exactly as it was before this import? Stop the your_spotify server first.',
-  undone:'Import undone',undoneText:'plays removed.',restored:'Backup restored',restoredText:'your_spotify is back exactly as before this import. Start its server again.',
+  undone:'Import undone',undoneText:'plays removed.',undoneCacheSafe:'Your cached song details are still saved — starting a new import with the same files will reuse them immediately without re-fetching from Spotify.',restored:'Backup restored',restoredText:'your_spotify is back exactly as before this import. Start its server again.',
   recoverTitle:'Something went wrong',recoverText:'Nothing is lost: a full backup was taken before importing. Stop the your_spotify server, then Undo (removes only this import) or Restore (puts the whole database back).',
   verifyFailed:'The check after restart found a problem',back:'Back to list',
   state:{uploading:'Draft',analyzing:'Checking',analyzed:'Checked',fetching:'Looking up',paused:'Paused',fetch_blocked:'Needs attention',reviewed:'Checked',ready:'Ready',importing:'Importing',imported:'Waiting for restart',verified:'Imported',verify_failed:'Check failed',failed:'Failed',undone:'Undone',restored:'Restored'},
@@ -54,7 +54,7 @@ const T={
   startedBtn:'Başlattım — şimdi kontrol et',notRunning:'your_spotify henüz yanıt vermiyor. Biraz bekleyip tekrar deneyin.',
   verifiedTitle:'Aktarıldı ve doğrulandı',doneText:'dinleme your_spotify\'a eklendi.',already:'zaten vardı',skippedN:'dinleme atlandı (Spotify\'da olmayan şarkılar)',
   backupMade:'Aktarım öncesi alınan yedek',deleteBackup:'Yedeği sil',deleteBackupQ:'Disk alanı açmak için aktarım öncesi alınan bu veritabanı yedeği silinsin mi? Bu iş için tam yedekten geri yükleme artık yapılamaz (Geri Al seçeneği korunur).',backupDeleted:'Aktarım öncesi yedek silindi',undo:'Bu aktarımı geri al',undoQ:'Bu aktarımın eklediği tüm dinlemeler silinsin mi? Önce your_spotify sunucusunu durdurun.',restore:'Yedeği geri yükle',restoreQ:'your_spotify veritabanının tamamı bu aktarımdan önceki haline döndürülsün mü? Önce your_spotify sunucusunu durdurun.',
-  undone:'Aktarım geri alındı',undoneText:'dinleme silindi.',restored:'Yedek geri yüklendi',restoredText:'your_spotify bu aktarımdan önceki haline döndü. Sunucusunu yeniden başlatın.',
+  undone:'Aktarım geri alındı',undoneText:'dinleme silindi.',undoneCacheSafe:'Spotify\'dan çekilen şarkı bilgileri önbellekte güvende — aynı dosyalarla yeni bir aktarma başlattığınızda tekrar beklemeden anında kullanılır.',restored:'Yedek geri yüklendi',restoredText:'your_spotify bu aktarımdan önceki haline döndü. Sunucusunu yeniden başlatın.',
   recoverTitle:'Bir sorun oluştu',recoverText:'Hiçbir şey kaybolmadı: aktarımdan önce tam yedek alındı. your_spotify sunucusunu durdurun, sonra Geri Al (yalnızca bu aktarımı kaldırır) ya da Geri Yükle (veritabanının tamamını geri koyar).',
   verifyFailed:'Yeniden başlatma sonrası kontrol bir sorun buldu',back:'Listeye dön',
   state:{uploading:'Taslak',analyzing:'Kontrol ediliyor',analyzed:'Kontrol edildi',fetching:'Aranıyor',paused:'Duraklatıldı',fetch_blocked:'İlgi gerekiyor',reviewed:'Kontrol edildi',ready:'Hazır',importing:'Aktarılıyor',imported:'Yeniden başlatma bekleniyor',verified:'Aktarıldı',verify_failed:'Kontrol başarısız',failed:'Başarısız',undone:'Geri alındı',restored:'Geri yüklendi'},
@@ -137,7 +137,7 @@ async function showJob(id,flash){
  view(j,flash);
  if(['analyzing','fetching','reviewed','importing'].includes(j.state))poll=setTimeout(()=>{if(current===id)showJob(id);},1500);
 }
-const errorNote=(j,flash)=>[flash&&h('p',{class:'note err'},flash),j.error&&h('p',{class:'note err'},errText(j.error)+(j.error.file?` (${j.error.file})`:''))];
+const errorNote=(j,flash)=>[flash&&h('p',{class:'note err'},flash),j.error&&h('p',{class:'note err'},errText(j.error)+(j.error.file?` (${j.error.file})`:'')+(j.error.message?`: ${j.error.message}`:''))];
 function uploadView(j,flash){
  const err=h('div',{class:'error'});
  render(backLink(),steps(1),h('div',{class:'card'},forLine(j),...errorNote(j,flash),
@@ -291,6 +291,6 @@ function recoverView(j,flash){
   j.importResult||j.backup?h('div',{},h('p',{class:'muted'},t('recoverText')),h('div',{class:'row'},j.state==='verify_failed'?h('button',{onclick:async()=>{let fl;try{await api('POST',`jobs/${j.id}/verify`);}catch(x){fl=errText(x);}showJob(j.id,fl);}},t('startedBtn')):null,h('button',{class:'danger',onclick:()=>recover(j,'undo','undoQ')},t('undo')),j.backup?h('button',{class:'danger',onclick:()=>recover(j,'restore','restoreQ')},t('restore')):null)):null,
   canDelete(j)?h('div',{class:'row',style:'margin-top:12px'},deleteJobBtn(j)):null));
 }
-function undoneView(j,flash){render(backLink(),h('div',{class:'card hero'},...errorNote(j,flash),h('h1',{},t('undone')),h('p',{},`${nf(j.undoResult?.removedPlays)} ${t('undoneText')}`),h('div',{class:'row',style:'justify-content:center;margin-top:12px'},deleteJobBtn(j))));}
+function undoneView(j,flash){render(backLink(),h('div',{class:'card hero'},...errorNote(j,flash),h('h1',{},t('undone')),h('p',{},`${nf(j.undoResult?.removedPlays)} ${t('undoneText')}`),h('p',{class:'note',style:'text-align:left'},t('undoneCacheSafe')),h('div',{class:'row',style:'justify-content:center;margin-top:12px'},deleteJobBtn(j))));}
 function restoredView(j,flash){render(backLink(),h('div',{class:'card hero'},...errorNote(j,flash),h('h1',{},t('restored')),h('p',{},t('restoredText')),h('div',{class:'row',style:'justify-content:center;margin-top:12px'},deleteJobBtn(j))));}
 start();

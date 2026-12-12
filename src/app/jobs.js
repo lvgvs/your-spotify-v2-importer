@@ -6,7 +6,7 @@ import {mkdir,readFile,writeFile,rename,readdir,rm,stat} from 'node:fs/promises'
 import {join} from 'node:path';
 import {randomUUID,createHash} from 'node:crypto';
 import {ObjectId} from 'mongodb';
-import {readHistory,spotifyId} from '../history.js';
+import {readHistory,closeTrackPairs,V2_DUPLICATE_WINDOW_MS} from '../history.js';
 import {makePlan,verifyPlan,digest} from '../plan.js';
 import {sanitizeDocument} from '../metadata.js';
 import {runImport,infoId} from '../mongo.js';
@@ -255,9 +255,35 @@ export class Jobs{
   let files=await this._historyFiles(job);
   const skipSet=new Set(skip??[]);
   if(skipSet.size)files=files.map(f=>({name:f.name,rows:f.rows.filter(r=>{const m=/^spotify:track:([A-Za-z0-9]{22})$/.exec(r?.spotify_track_uri??'');return !(m&&skipSet.has(m[1]));})}));
-  const h=readHistory(files),ids=[...new Set(h.events.map(e=>e.id))],{bundles,unresolved}=await this._graph(ids);
+  let h=readHistory(files),nearExistingSkipped=0;
+  // Filter out incoming plays within V2's 30s duplicate window of an already-existing
+  // play in MongoDB (e.g. recently-played vs Extended Streaming History timestamp drift)
+  // so V2 startup cleanup cannot delete them. Exact timestamp matches stay as alreadyPresent.
+  if(typeof this.mongo==='function'&&/^[a-f0-9]{24}$/.test(job.owner??'')){
+   try{
+    const db=await this.mongo(),owner=new ObjectId(job.owner);
+    const existing=await db.collection('infos').find({owner},{projection:{id:1,played_at:1,_id:0}}).toArray();
+    if(existing.length){
+     const byTrack=new Map();
+     for(const x of existing){if(!(x.played_at instanceof Date))continue;let arr=byTrack.get(x.id);if(!arr)byTrack.set(x.id,arr=[]);arr.push(+x.played_at);}
+     for(const arr of byTrack.values())arr.sort((a,b)=>a-b);
+     const kept=[];
+     for(const e of h.events){
+      const arr=byTrack.get(e.id);
+      if(!arr){kept.push(e);continue;}
+      const t=Date.parse(e.played_at);
+      let lo=0,hi=arr.length;while(lo<hi){const m=(lo+hi)>>1;if(arr[m]<=t-V2_DUPLICATE_WINDOW_MS)lo=m+1;else hi=m;}
+      let near=false;
+      for(let i=lo;i<arr.length&&arr[i]<t+V2_DUPLICATE_WINDOW_MS;i++){const d=Math.abs(t-arr[i]);if(d>0&&d<V2_DUPLICATE_WINDOW_MS){near=true;break;}}
+      if(near)nearExistingSkipped++;else kept.push(e);
+     }
+     if(nearExistingSkipped)h={...h,events:kept,closePairs:closeTrackPairs(kept)};
+    }
+   }catch(e){this.log('near-existing filter skipped',e);}
+  }
+  const ids=[...new Set(h.events.map(e=>e.id))],{bundles,unresolved}=await this._graph(ids);
   const plan=makePlan(h,bundles,{user:job.owner,account:job.account},files.map(f=>({name:f.name,sha256:digest(f.rows)})));
-  return {plan,history:h,unresolved};
+  return {plan,history:h,unresolved,nearExistingSkipped};
  }
  // Unavailable songs are skipped automatically (D59) and listed in the result.
  async prepare(owner,id){
@@ -323,7 +349,7 @@ export class Jobs{
     metadata:Object.fromEntries(Object.entries(planned).map(([c,ids])=>[c,ids.filter(x=>!pre[c].has(x))]))};
    await atomicJSON(join(this._path(id),'undo.json'),undo);
    await this._requireStopped(); // still isolated right before the first write
-   const report=await runImport(db,plan,{write:true,exclusive:true,acceptNearExisting:true});
+   const report=await runImport(db,plan,{write:true,exclusive:true,acceptNearExisting:true,preserveExistingMetadata:true});
    const after=await db.collection('infos').countDocuments({owner:owner_});
    job=await this._read(id);delete job.phase;
    job.importResult={newPlays:undo.infos.length,alreadyPresent:plan.events.length-undo.infos.length,verifiedPlays:report.verifiedEvents,metadataInserted:Object.fromEntries(Object.entries(undo.metadata).map(([c,v])=>[c,v.length])),userPlaysAfter:after,skippedTracks:job.prepared.skippedTracks,skippedPlays:job.prepared.skippedPlays,finishedAt:iso(this.now())};
@@ -356,7 +382,8 @@ export class Jobs{
    let undo;try{undo=JSON.parse(await readFile(join(this._path(id),'undo.json'),'utf8'));}catch{throw fail(409,'NO_UNDO');}
    await this._requireStopped();
    const db=await this.mongo(),owner_=new ObjectId(undo.owner),ids=undo.infos.map(x=>new ObjectId(x));
-   for(let i=0;i<ids.length;i+=1000){const b=ids.slice(i,i+1000);await db.collection('users').updateOne({_id:owner_},{$pull:{tracks:{$in:b}}});await db.collection('infos').deleteMany({_id:{$in:b},owner:owner_});}
+   let removedPlays=0;
+   for(let i=0;i<ids.length;i+=1000){const b=ids.slice(i,i+1000);await db.collection('users').updateOne({_id:owner_},{$pull:{tracks:{$in:b}}});const res=await db.collection('infos').deleteMany({_id:{$in:b},owner:owner_});removedPlays+=res.deletedCount??0;}
    // Remove metadata we inserted only when nothing references it any more.
    let removed={tracks:0,albums:0,artists:0};
    for(const tid of undo.metadata.tracks??[])if(!await db.collection('infos').findOne({id:tid},{projection:{_id:1}})){await db.collection('tracks').deleteOne({id:tid});removed.tracks++;}
@@ -364,7 +391,7 @@ export class Jobs{
    for(const rid of undo.metadata.artists??[])if(!await db.collection('tracks').findOne({artists:rid},{projection:{_id:1}})&&!await db.collection('albums').findOne({artists:rid},{projection:{_id:1}})){await db.collection('artists').deleteOne({id:rid});removed.artists++;}
    const first=await db.collection('infos').find({owner:owner_}).sort({played_at:1}).limit(1).next();
    await db.collection('users').updateOne({_id:owner_},{$set:{firstListenedAt:first?first.played_at:(undo.previousFirstListenedAt?new Date(undo.previousFirstListenedAt):null)}});
-   job=await this._read(id);job.state='undone';delete job.error;job.undoResult={removedPlays:ids.length,removedMetadata:removed,finishedAt:iso(this.now())};
+   job=await this._read(id);job.state='undone';delete job.error;job.undoResult={removedPlays,removedMetadata:removed,finishedAt:iso(this.now())};
    await rename(join(this._path(id),'undo.json'),join(this._path(id),'undo-applied.json'));
    return await this._write(job);
   });

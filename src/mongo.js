@@ -12,8 +12,8 @@ const core={tracks:['id','name','album','artists','duration_ms','explicit'],albu
 const chunks=function*(items,size=500){for(let i=0;i<items.length;i+=size)yield items.slice(i,i+size);};
 export const infoId=(target,e)=>new ObjectId(digest([target.user.toLowerCase(),target.account,e.id,e.played_at]).slice(0,24));
 function expectedInfo(plan,e,user){return {...e,owner:user._id,account:plan.target.account,played_at:new Date(e.played_at),...(user.settings?.blacklistedArtists?.includes(e.primaryArtistId)?{blacklistedBy:['artist']}:{})};}
-function assertInfo(actual,expected){for(const f of ['id','albumId','primaryArtistId','artistIds','durationMs','account','blacklistedBy'])if(!same(actual[f],expected[f]))throw Error(`existing Infos conflict: ${key(expected)} ${f}`);}
-async function inspect(db,plan){
+function assertInfo(actual,expected,preserveExistingMetadata=false){const fields=preserveExistingMetadata?['id','account']:['id','albumId','primaryArtistId','artistIds','durationMs','account','blacklistedBy'];for(const f of fields)if(!same(actual[f],expected[f]))throw Error(`existing Infos conflict: ${key(expected)} ${f}`);}
+async function inspect(db,plan,{preserveExistingMetadata=false}={}){
  const owner=new ObjectId(plan.target.user);
  const user=await db.collection('users').findOne({_id:owner},{projection:{passwordHash:0}});
  if(!user)throw Error('target user not found');
@@ -27,7 +27,7 @@ async function inspect(db,plan){
   for(const batch of chunks(docs))stored.push(...await db.collection(collection).find({id:{$in:batch.map(x=>x.id)}}).toArray());
   metadata[collection]=new Map();
   for(const d of stored){if(metadata[collection].has(d.id))throw Error(`duplicate ${collection} id`);metadata[collection].set(d.id,d);snapshots.push({collection,selector:{_id:d._id},value:snap(d)});}
-  for(const d of docs){const old=metadata[collection].get(d.id);if(old)for(const f of core[collection])if(!same(old[f],d[f]))throw Error(`existing ${collection} conflict: ${d.id} ${f}`);}
+  if(!preserveExistingMetadata)for(const d of docs){const old=metadata[collection].get(d.id);if(old)for(const f of core[collection])if(!same(old[f],d[f]))throw Error(`existing ${collection} conflict: ${d.id} ${f}`);}
  }
  const infos=await db.collection('infos').find({owner}).toArray(),byKey=new Map(),byTrack=new Map();
  for(const i of infos){
@@ -43,7 +43,7 @@ async function inspect(db,plan){
  for(const e of plan.events){
   const expected=expectedInfo(plan,e,user),matches=byKey.get(key(e))??[];
   if(matches.length>1)throw Error(`multiple exact existing listens: ${key(e)}`);
-  if(matches.length){assertInfo(matches[0],expected);snapshots.push({collection:'infos',selector:{_id:matches[0]._id},value:snap(matches[0])});}
+  if(matches.length){assertInfo(matches[0],expected,preserveExistingMetadata);snapshots.push({collection:'infos',selector:{_id:matches[0]._id},value:snap(matches[0])});}
   const candidates=byTrack.get(e.id)??[],time=+expected.played_at;
   // Binary-search the beginning of the ambiguity window.
   let lo=0,hi=candidates.length;while(lo<hi){const m=(lo+hi)>>1;if(+candidates[m].played_at<=time-60000)lo=m+1;else hi=m;}
@@ -56,7 +56,7 @@ async function inspect(db,plan){
  for(const batch of chunks(prepared)){
   const found=await db.collection('infos').find({_id:{$in:batch.map(x=>x._id)}}).toArray();
   const expect=new Map(batch.map(x=>[x._id.toString(),x]));
-  for(const old of found){const e=expect.get(old._id.toString());if(!old.owner.equals(owner)||key(old)!==key(e))throw Error('deterministic Infos ID collision');assertInfo(old,e);}
+  for(const old of found){const e=expect.get(old._id.toString());if(!old.owner.equals(owner)||key(old)!==key(e))throw Error('deterministic Infos ID collision');assertInfo(old,e,preserveExistingMetadata);}
  }
  const proposedLinks=[...user.tracks,...prepared.filter(i=>!linkedIds.has(i._id.toString())).map(i=>i._id)];
  // Measure the complete stored document server-side without reading secret fields.
@@ -78,11 +78,11 @@ async function inspect(db,plan){
  if(minMs!==null&&(expectedFirst===null||minMs<+expectedFirst))expectedFirst=new Date(minMs);
  return {user,projectedAccount:account,metadata,snapshots,prepared,newPrepared,near,estimatedUserBytes,expectedFirstListenedAt:expectedFirst,report:{user:owner.toString(),account:plan.target.account,totalInfos:infos.length,visibleInfos:visible.length,catalogDurationMs:visible.reduce((s,x)=>s+(x.durationMs??0),0),linkedInfos:user.tracks.length,firstListenedAt:user.firstListenedAt??null,alreadyPresent:prepared.filter(x=>byKey.has(key(x))).length,newInfos:newPrepared.length,nearExisting:near}};
  }
-export async function runImport(db,plan,{write=false,exclusive=false,acceptNearExisting=false,afterPhase=async()=>{},onReport=async()=>{}}={}){
+export async function runImport(db,plan,{write=false,exclusive=false,acceptNearExisting=false,preserveExistingMetadata=false,afterPhase=async()=>{},onReport=async()=>{}}={}){
  verifyPlan(plan);
  if(write)assertLocalWriteDatabase(db);
  if(!plan.ready || plan.errors.length || plan.unresolved.length || plan.events.length!==plan.summary.eligible)throw Error('incomplete plan; writes and successful validation refused');
- const pre=await inspect(db,plan);
+ const pre=await inspect(db,plan,{preserveExistingMetadata});
  const startupRisk=[...closeTrackPairs(plan.events).filter(x=>x.startupRisk),...pre.near.filter(x=>x.deltaMs<30000)];
  const report={status:'dry-run',planDigest:plan.digest,before:pre.report,startupRisk,writeBlockers:[...(!exclusive?['exclusive writer/backup assertion required']:[]),...(pre.near.length&&!acceptNearExisting?['near existing listens require review']:[]),...(startupRisk.length?['V2 startup cleanup unsafe writes blocked: same track under 30s; review retained staging']:[])]};
  await onReport(report);
@@ -99,7 +99,7 @@ export async function runImport(db,plan,{write=false,exclusive=false,acceptNearE
  const first=await db.collection('infos').find({owner:pre.user._id}).sort({played_at:1}).limit(1).next();
  if(first){await db.collection('users').updateOne({_id:pre.user._id,firstListenedAt:null},{$set:{firstListenedAt:first.played_at}});await db.collection('users').updateOne({_id:pre.user._id},{$min:{firstListenedAt:first.played_at}});}
  await afterPhase('links');
- const post=await inspect(db,plan),links=new Set(post.user.tracks.map(x=>x.toString()));
+ const post=await inspect(db,plan,{preserveExistingMetadata}),links=new Set(post.user.tracks.map(x=>x.toString()));
  for(const e of post.prepared)if(!links.has(e._id.toString()))throw Error('post verification: missing users.tracks link');
  if(post.report.newInfos!==0)throw Error('post verification: missing listens');
  if(first && +post.user.firstListenedAt>+first.played_at)throw Error('post verification: firstListenedAt');
