@@ -341,10 +341,17 @@ export class Jobs{
    const exists=async(col,ids)=>{const out=new Set();for(let i=0;i<ids.length;i+=1000)for(const d of await db.collection(col).find({id:{$in:ids.slice(i,i+1000)}},{projection:{id:1}}).toArray())out.add(d.id);return out;};
    const planned={tracks:Object.keys(plan.graph.tracks),albums:Object.keys(plan.graph.albums),artists:Object.keys(plan.graph.artists)};
    const pre={};for(const c of Object.keys(planned))pre[c]=await exists(c,planned[c]);
-   const infoIds=plan.events.map(e=>infoId(plan.target,e));const preInfos=new Set();
-   for(let i=0;i<infoIds.length;i+=1000)for(const d of await db.collection('infos').find({_id:{$in:infoIds.slice(i,i+1000)}},{projection:{_id:1}}).toArray())preInfos.add(d._id.toString());
-   const undo={format:1,owner:job.owner,previousFirstListenedAt:user.firstListenedAt??null,allInfos:infoIds.map(String),
-    infos:infoIds.filter(x=>!preInfos.has(x.toString())).map(String),
+   const existingByKey=new Map();
+   for(const d of await db.collection('infos').find({owner:owner_},{projection:{_id:1,id:1,played_at:1}}).toArray()){
+    if(d.played_at instanceof Date){const k=`${d.id}/${d.played_at.toISOString()}`;if(!existingByKey.has(k))existingByKey.set(k,d._id.toString());}
+   }
+   const allInfos=[],newInfos=[];
+   for(const e of plan.events){
+    const existingId=existingByKey.get(`${e.id}/${e.played_at}`);
+    if(existingId){allInfos.push(existingId);}
+    else{const nid=infoId(plan.target,e).toString();allInfos.push(nid);newInfos.push(nid);}
+   }
+   const undo={format:1,owner:job.owner,previousFirstListenedAt:user.firstListenedAt??null,allInfos,infos:newInfos,
     metadata:Object.fromEntries(Object.entries(planned).map(([c,ids])=>[c,ids.filter(x=>!pre[c].has(x))]))};
    await atomicJSON(join(this._path(id),'undo.json'),undo);
    await this._requireStopped(); // still isolated right before the first write
