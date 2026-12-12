@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Catalog, documentsFromTrack, minimalTrack, TransientError, SpotifyAuthError } from '../src/app/catalog.js';
 import { Jobs } from '../src/app/jobs.js';
+import { verifyPlan } from '../src/plan.js';
 
 const id = c => c.repeat(22);
 const [T1, T2, T3, T4, T5, AL, AR] = ['A', 'B', 'C', 'D', 'E', 'L', 'R'].map(id);
@@ -213,4 +214,24 @@ for (const library of [false, true]) test(`pause during ${library ? 'library' : 
   assert.equal(j.state, 'paused');
   assert.equal(j.prepared, undefined);
   assert.equal(f.calls.length, library ? 1 : 2);
+});
+
+test('_plan filters <30s near-existing DB plays before readHistory so verifyPlan passes', async t => {
+  // Existing play in DB is 5 seconds after T1's history play (2021-01-01T00:00:00Z)
+  const existingInfos = [{ id: T1, played_at: new Date('2021-01-01T00:00:05Z') }];
+  const baseDb = dbFor([T1, T2]);
+  const mongo = async () => ({
+    collection: name => name === 'infos'
+      ? { find: () => ({ toArray: async () => existingInfos }) }
+      : baseDb.collection(name),
+  });
+  const f = await fixture(t, { tids: [T1, T2], mongo });
+  await f.analyze();
+  const ready = await f.jobs.prepare('*', f.job.id);
+  assert.equal(ready.state, 'ready');
+  assert.equal(ready.prepared.plays, 1); // T1 filtered as <30s near-existing, T2 kept
+  const { plan, nearExistingSkipped } = await f.jobs._plan(ready, {});
+  assert.equal(nearExistingSkipped, 1);
+  assert.equal(verifyPlan(plan), true);
+  assert.equal(plan.digest, ready.prepared.planDigest);
 });

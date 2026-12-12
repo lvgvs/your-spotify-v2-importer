@@ -6,7 +6,7 @@ import {mkdir,readFile,writeFile,rename,readdir,rm,stat} from 'node:fs/promises'
 import {join} from 'node:path';
 import {randomUUID,createHash} from 'node:crypto';
 import {ObjectId} from 'mongodb';
-import {readHistory,closeTrackPairs,V2_DUPLICATE_WINDOW_MS} from '../history.js';
+import {readHistory,V2_DUPLICATE_WINDOW_MS} from '../history.js';
 import {makePlan,verifyPlan,digest} from '../plan.js';
 import {sanitizeDocument} from '../metadata.js';
 import {runImport,infoId} from '../mongo.js';
@@ -255,10 +255,10 @@ export class Jobs{
   let files=await this._historyFiles(job);
   const skipSet=new Set(skip??[]);
   if(skipSet.size)files=files.map(f=>({name:f.name,rows:f.rows.filter(r=>{const m=/^spotify:track:([A-Za-z0-9]{22})$/.exec(r?.spotify_track_uri??'');return !(m&&skipSet.has(m[1]));})}));
-  let h=readHistory(files),nearExistingSkipped=0;
-  // Filter out incoming plays within V2's 30s duplicate window of an already-existing
-  // play in MongoDB (e.g. recently-played vs Extended Streaming History timestamp drift)
-  // so V2 startup cleanup cannot delete them. Exact timestamp matches stay as alreadyPresent.
+  let nearExistingSkipped=0;
+  // Filter out incoming rows within V2's 30s duplicate window of an already-existing
+  // play in MongoDB BEFORE readHistory() so staging, counts, and verifyPlan() stay exact.
+  // Exact timestamp matches (delta === 0) are kept so runImport reports them as alreadyPresent.
   if(typeof this.mongo==='function'&&/^[a-f0-9]{24}$/.test(job.owner??'')){
    try{
     const db=await this.mongo(),owner=new ObjectId(job.owner);
@@ -267,21 +267,20 @@ export class Jobs{
      const byTrack=new Map();
      for(const x of existing){if(!(x.played_at instanceof Date))continue;let arr=byTrack.get(x.id);if(!arr)byTrack.set(x.id,arr=[]);arr.push(+x.played_at);}
      for(const arr of byTrack.values())arr.sort((a,b)=>a-b);
-     const kept=[];
-     for(const e of h.events){
-      const arr=byTrack.get(e.id);
-      if(!arr){kept.push(e);continue;}
-      const t=Date.parse(e.played_at);
-      let lo=0,hi=arr.length;while(lo<hi){const m=(lo+hi)>>1;if(arr[m]<=t-V2_DUPLICATE_WINDOW_MS)lo=m+1;else hi=m;}
-      let near=false;
-      for(let i=lo;i<arr.length&&arr[i]<t+V2_DUPLICATE_WINDOW_MS;i++){const d=Math.abs(t-arr[i]);if(d>0&&d<V2_DUPLICATE_WINDOW_MS){near=true;break;}}
-      if(near)nearExistingSkipped++;else kept.push(e);
-     }
-     if(nearExistingSkipped)h={...h,events:kept,closePairs:closeTrackPairs(kept)};
+     files=files.map(f=>({name:f.name,rows:f.rows.filter(r=>{
+      const m=/^spotify:track:([A-Za-z0-9]{22})$/.exec(r?.spotify_track_uri??'');
+      if(!m)return true;
+      const arr=byTrack.get(m[1]);if(!arr)return true;
+      const t=typeof r?.ts==='string'?Date.parse(r.ts):NaN;
+      if(!Number.isFinite(t))return true;
+      let lo=0,hi=arr.length;while(lo<hi){const mid=(lo+hi)>>1;if(arr[mid]<=t-V2_DUPLICATE_WINDOW_MS)lo=mid+1;else hi=mid;}
+      for(let i=lo;i<arr.length&&arr[i]<t+V2_DUPLICATE_WINDOW_MS;i++){const d=Math.abs(t-arr[i]);if(d>0&&d<V2_DUPLICATE_WINDOW_MS){nearExistingSkipped++;return false;}}
+      return true;
+     })}));
     }
    }catch(e){this.log('near-existing filter skipped',e);}
   }
-  const ids=[...new Set(h.events.map(e=>e.id))],{bundles,unresolved}=await this._graph(ids);
+  const h=readHistory(files),ids=[...new Set(h.events.map(e=>e.id))],{bundles,unresolved}=await this._graph(ids);
   const plan=makePlan(h,bundles,{user:job.owner,account:job.account},files.map(f=>({name:f.name,sha256:digest(f.rows)})));
   return {plan,history:h,unresolved,nearExistingSkipped};
  }
