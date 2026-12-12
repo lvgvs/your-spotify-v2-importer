@@ -38,11 +38,13 @@ async function inspect(db,plan,{preserveExistingMetadata=false}={}){
  for(const values of byTrack.values())values.sort((a,b)=>a.played_at-b.played_at);
  const prepared=[],near=[],plannedKeys=new Set(plan.events.map(key));
  const ownIds=new Set(infos.map(i=>i._id.toString())),linkedIds=new Set(user.tracks.map(id=>id.toString()));
- if(linkedIds.size!==user.tracks.length||user.tracks.some(id=>!ownIds.has(id.toString())))throw Error('users.tracks contains duplicate, dangling or foreign user reference');
- for(const info of infos)if(!linkedIds.has(info._id.toString())&&!plannedKeys.has(key(info)))throw Error('unlinked existing Infos outside plan require review');
+ if(!preserveExistingMetadata){
+  if(linkedIds.size!==user.tracks.length||user.tracks.some(id=>!ownIds.has(id.toString())))throw Error('users.tracks contains duplicate, dangling or foreign user reference');
+  for(const info of infos)if(!linkedIds.has(info._id.toString())&&!plannedKeys.has(key(info)))throw Error('unlinked existing Infos outside plan require review');
+ }
  for(const e of plan.events){
   const expected=expectedInfo(plan,e,user),matches=byKey.get(key(e))??[];
-  if(matches.length>1)throw Error(`multiple exact existing listens: ${key(e)}`);
+  if(!preserveExistingMetadata&&matches.length>1)throw Error(`multiple exact existing listens: ${key(e)}`);
   if(matches.length){assertInfo(matches[0],expected,preserveExistingMetadata);snapshots.push({collection:'infos',selector:{_id:matches[0]._id},value:snap(matches[0])});}
   const candidates=byTrack.get(e.id)??[],time=+expected.played_at;
   // Binary-search the beginning of the ambiguity window.
