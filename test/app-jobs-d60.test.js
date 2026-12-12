@@ -38,6 +38,7 @@ async function fixture(t, { tids = [T1], mongo, oauth, route, configured = true 
     const custom = await route?.(u, options);
     if (custom) return custom;
     if (u.pathname === '/api/token') return json({ access_token: 'fixture-token', expires_in: 3600 });
+    if (u.pathname === '/v1/tracks' || u.pathname === '/v1/artists') return json({}, 403);
     if (u.pathname.startsWith('/v1/tracks/')) return json(raw(u.pathname.split('/').at(-1)));
     if (u.pathname.startsWith('/v1/artists/')) return json(artist());
     if (u.pathname.startsWith('/v1/me/')) return json(u.pathname === '/v1/me/following' ? { artists: { items: [], next: null } } : { items: [], next: null });
@@ -234,4 +235,24 @@ test('_plan filters <30s near-existing DB plays before readHistory so verifyPlan
   assert.equal(nearExistingSkipped, 1);
   assert.equal(verifyPlan(plan), true);
   assert.equal(plan.digest, ready.prepared.planDigest);
+});
+
+test('batch GET /v1/tracks?ids= and GET /v1/artists?ids= fetch all tracks and artist photos in 1+1 calls', async t => {
+  const AR2 = id('S');
+  const f = await fixture(t, { tids: [T1, T2, T3, T4], route: u => {
+    if (u.pathname === '/v1/tracks') {
+      const ids = u.searchParams.get('ids').split(',');
+      return json({ tracks: ids.map((tid, i) => i === 0 ? { ...raw(tid), artists: [artist(), { id: AR2, uri: 'spotify:artist:' + AR2, name: 'Artist 2', images }] } : raw(tid)) });
+    }
+    if (u.pathname === '/v1/artists') {
+      const ids = u.searchParams.get('ids').split(',');
+      return json({ artists: ids.map(aid => ({ id: aid, uri: 'spotify:artist:' + aid, name: 'Artist ' + aid[0], images })) });
+    }
+  } });
+  await f.analyze();
+  const j = await f.run();
+  assert.equal(j.state, 'ready');
+  assert.equal(j.prepared.tracks, 4);
+  assert.equal(j.prepared.artistsWithPicture, 2);
+  assert.deepEqual(f.calls.map(c => c.split('?')[0]), ['/api/token', '/v1/tracks', '/v1/artists']);
 });

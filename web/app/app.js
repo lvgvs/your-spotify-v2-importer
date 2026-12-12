@@ -192,7 +192,7 @@ function checkView(j,flash){
   h('div',{class:'stats'},stat(nf(a.musicPlays),t('playsImport'),true),stat(`${df(a.dateFrom)} – ${df(a.dateTo)}`,t('dates')),stat(nf(a.uniqueTracks),t('songs')),stat(nf(a.shortPlays),t('short')),stat(nf(a.nonMusic),t('nonMusic')),stat(nf(dups),t('dups')),a.invalidRows?stat(nf(a.invalidRows),t('invalidRows')):null),
   h('div',{class:'stats'},stat(nf(a.knownTracks),t('known')),stat(nf(a.toLookUp),t('lookup'))),
   a.toLookUp>0?spotifyBox(()=>showJob(j.id)):null,
-  a.toLookUp>0&&status.spotify.configured?oauthBox(()=>showJob(j.id)):null,h('div',{class:'row spread',style:'margin-top:12px'},deleteJobBtn(j),go)));
+  h('div',{class:'row spread',style:'margin-top:12px'},deleteJobBtn(j),go)));
 }
 function fetchView(j){
  const f=j.fetch??{},pct=(d,tot)=>tot?Math.min(100,Math.round(100*(d??0)/tot)):100;

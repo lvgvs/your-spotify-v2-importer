@@ -127,6 +127,47 @@ export class Catalog{
   else record={format:1,status:'not_found',id};
   await atomicJSON(path,record);return record;
  }
+ // Batch fetch up to 50 tracks via GET /v1/tracks?ids=... (restored in Spotify Personal
+ // Tier on Dec 8, 2026). Returns { supported: false } if Spotify rejects batch access
+ // (403/400) so callers can seamlessly fall back to album-grouped / single-track fetches.
+ async fetchTracksBatch(ids){
+  const batch=[...new Set(ids)].filter(x=>spotifyId.test(x)).slice(0,50);
+  if(!batch.length)return {supported:true,ok:0,notFound:0,invalid:0};
+  let r;
+  try{r=await this._get('tracks?ids='+batch.join(','));}
+  catch(e){if(e instanceof SpotifyAuthError&&e.code==='SPOTIFY_ACCESS_DENIED')return {supported:false};throw e;}
+  if(r.status!=='ok'||!Array.isArray(r.body?.tracks)||r.body.tracks.length!==batch.length)return {supported:false};
+  const nowIso=new Date(this.now()).toISOString();
+  let ok=0,notFound=0,invalid=0;
+  for(const [i,tid] of batch.entries()){
+   const raw=r.body.tracks[i];let record;
+   if(!raw){record={format:1,status:'not_found',source:'spotify-api',storedAt:nowIso};notFound++;}
+   else{
+    try{const minimal=minimalTrack(raw,tid);record={format:1,status:'ok',source:'spotify-api',storedAt:nowIso,observation:minimal,documents:documentsFromTrack(minimal)};ok++;}
+    catch(e){record={format:1,status:'invalid',reason:e.message,source:'spotify-api',storedAt:nowIso};invalid++;}
+   }
+   await atomicJSON(this.trackPath(tid),record);
+  }
+  return {supported:true,ok,notFound,invalid};
+ }
+ // Batch fetch up to 50 artists (including profile photos) via GET /v1/artists?ids=...
+ // Returns { supported: false } on 403/400 for automatic single-artist fallback.
+ async fetchArtistsBatch(ids){
+  const batch=[...new Set(ids)].filter(x=>spotifyId.test(x)).slice(0,50);
+  if(!batch.length)return {supported:true,ok:0,notFound:0};
+  let r;
+  try{r=await this._get('artists?ids='+batch.join(','));}
+  catch(e){if(e instanceof SpotifyAuthError&&e.code==='SPOTIFY_ACCESS_DENIED')return {supported:false};throw e;}
+  if(r.status!=='ok'||!Array.isArray(r.body?.artists)||r.body.artists.length!==batch.length)return {supported:false};
+  let ok=0,notFound=0;
+  for(const [i,aid] of batch.entries()){
+   const raw=r.body.artists[i];let record;
+   if(raw&&raw.id===aid&&typeof raw.name==='string'){record={format:1,status:'ok',id:aid,name:raw.name,images:httpsImages(raw.images)};ok++;}
+   else{record={format:1,status:'not_found',id:aid};notFound++;}
+   await atomicJSON(this.artistPath(aid),record);
+  }
+  return {supported:true,ok,notFound};
+ }
  // D60: store a validated official track record (observation + documents).
  async putOfficialTrack(id,minimal){
   const validated=minimalTrack(minimal,id);

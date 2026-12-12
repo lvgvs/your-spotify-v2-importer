@@ -6,6 +6,10 @@
 
 Spotify'dan indirdiğiniz **Genişletilmiş Dinleme Geçmişi (Extended Streaming History)** dosyalarını (`my_spotify_data.zip` veya `Streaming_History_Audio_*.json`) **[your_spotify_v2](https://github.com/razday/your_spotify_v2)** ([your_spotify](https://github.com/Yooooomi/your_spotify) forku) kurulumunuza güvenle aktaran self-hosted bir web uygulamasıdır.
 
+> **Proje Durumu (8 Aralık 2026 itibarıyla):** Bu araç ilk olarak Spotify'ın Şubat 2026'da Development Mode'daki toplu Web API uçlarını kaldırmasını aşmak için geliştirildi. **8 Aralık 2026** tarihinde Spotify, Development Mode'u **Personal Tier** olarak yenileyip `GET /v1/tracks?ids=...` ve `GET /v1/artists?ids=...` (istek başına 50 kayıt) toplu uçlarını **geri açtı**. Bu nedenle `your_spotify_v2`'nin kendi yerleşik aktarıcısı tekrar çalışır hale geldi ve tekil çekim / OAuth Hızlı Mod geçici çözümlerine **artık gerek kalmadı**.
+>
+> **Hangi yönlerde hâlâ geçerli:** Aktarım öncesi otomatik tam veritabanı yedeği, sunucu durdurma izolasyon kontrolü, yeniden başlatma sonrası doğrulama, **Geri Al / Yedekten Geri Yükle**, yedek silme ve birden fazla hesap/yıl arasında paylaşılan kalıcı meta veri önbelleği gibi güvenlik ve kullanım kolaylığı özellikleri için bu araç hâlâ geçerlidir (`v1.1.0` itibarıyla Spotify'ın geri açılan 50'li toplu uçlarını doğrudan kullanır; ileride tekrar kısıtlanırsa otomatik olarak eski yöntemlere geri düşer).
+
 > **Uyumluluk:** Yalnızca **`your_spotify_v2`** için geliştirilmiştir. Orijinal `your_spotify` ile **çalışmaz**; çünkü `your_spotify_v2` farklı bir veritabanı şemasına sahiptir (çoklu hesap desteği ve yeni migration'lar). Uygulama yazmadan önce veritabanı sürümünü kontrol eder ve desteklenmeyen veritabanlarına dokunmaz.
 
 ## Ne Yapar?
@@ -18,13 +22,10 @@ Spotify'dan talep ettiğiniz Genişletilmiş Dinleme Geçmişi arşivini tarayı
 4. **İnceleme:** Kaç dinleme, şarkı, albüm ve sanatçının aktarılacağını (ve çözülemeyen varsa hangilerinin atlanacağını) önceden gösterir.
 5. **Otomatik yedekli güvenli aktarım:** `your_spotify_v2` sunucusunun durdurulduğunu doğrular, tam bir veritabanı yedeği alır, geçmişi aktarır, `your_spotify_v2`'yi yeniden başlattığınızda sonucu doğrular ve gerekirse **Geri Al** ya da **Yedekten Geri Yükle** imkânı sunar.
 
-## Spotify'ın 2026 Web API Sınırlarına Göre Tasarlandı
+## Hızlı ve Dayanıklı Spotify API Çekimi
 
-Spotify, Geliştirici Modu'nda (Development Mode) toplu şarkı/sanatçı sorgu uçlarını kaldırdığı için yıllarca süren geçmişi tek tek çekmek çok uzun sürebilir. Bu uygulama, albüm kapakları ve sanatçı fotoğraflarından ödün vermeden API isteklerini en aza indirir:
-
-- **Mevcut veriyi yeniden kullanır:** Spotify'a gitmeden önce `your_spotify_v2` veritabanınızda ve yerel önbellekte zaten bulunan eksiksiz şarkı, albüm ve sanatçıları kullanır.
-- **İsteğe Bağlı Hızlı Mod (Spotify ile giriş):** İsterseniz kendi Spotify hesabınızla giriş yaparak eşleşen şarkı ve sanatçı fotoğraflarını kitaplığınızdan toplu şekilde önceden doldurabilirsiniz.
-- **Albüm bazlı toplu çekim:** Aynı albümden 3 veya daha fazla eksik şarkı varsa, her şarkı için ayrı istek atmak yerine albümün parça listesini toplu çeker.
+- **50'şerli toplu çekim:** Spotify Personal Tier toplu uçlarını (`GET /v1/tracks?ids=...` ve `GET /v1/artists?ids=...`) kullanarak tek istekte 50 şarkı veya 50 sanatçı profil fotoğrafı çeker (toplu uçlar ileride tekrar kısıtlanırsa otomatik olarak albüm bazlı / tekil çekime geri düşer).
+- **Mevcut veriyi yeniden kullanır:** Spotify'a gitmeden önce `your_spotify_v2` veritabanınızda ve yerel `/data/catalog` önbelleğinde zaten bulunan eksiksiz şarkı, albüm ve sanatçıları 0 istekle kullanır.
 - **Akıllı hız sınırı yönetimi:** Spotify'ın `Retry-After` bekleme sürelerine (günlük kota sıfırlamaları dahil) otomatik uyar, bekleme süresini yeniden başlatmalarda korur ve kısıtlama algıladığında hızını kendiliğinden düşürür.
 - **Tür (Genre) zenginleştirmesine hazır:** Yeni eklenen sanatçıları `your_spotify_v2`'nin yerleşik MusicBrainz tür zenginleştirmesi tarafından otomatik taranacak şekilde bırakır.
 
@@ -58,7 +59,6 @@ Spotify'dan şarkı bilgileri, albüm kapakları ve sanatçı fotoğrafları çe
 1. [developer.spotify.com/dashboard](https://developer.spotify.com/dashboard) adresinde bir uygulama oluşturun (**Web API** seçeneğini işaretleyin) (Spotify Premium gerektirir).
 2. Redirect URI olarak `http://127.0.0.1:8888/callback` adresini ekleyin.
 3. **Client ID** ve **Client Secret** bilgilerini aktarıcı arayüzünün 2. adımına yapıştırın.
-4. *(İsteğe bağlı)* Kalan şarkıları çekmeden önce 2. adımdaki **Hızlı Mod** ile kendi Spotify kitaplığınızdaki (beğenilen şarkılar, kayıtlı albümler, sahip olduğunuz ve ortak çalma listeleri, takip ettiğiniz sanatçılar ve en çok dinlenen şarkılar/sanatçılar) eşleşen şarkı ve sanatçı fotoğraflarını önceden doldurabilirsiniz.
 
 ## Testleri Çalıştırma
 

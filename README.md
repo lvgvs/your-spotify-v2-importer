@@ -6,6 +6,10 @@
 
 A self-hosted web app for importing your **Spotify Extended Streaming History** (`my_spotify_data.zip` or `Streaming_History_Audio_*.json`) into **[your_spotify_v2](https://github.com/razday/your_spotify_v2)** (a fork of [your_spotify](https://github.com/Yooooomi/your_spotify)).
 
+> **Project Status (as of December 8, 2026):** This tool was originally built to work around Spotify's February 2026 removal of batch Web API endpoints in Development Mode. On **December 8, 2026**, Spotify renamed Development Mode to **Personal Tier** and **restored** `GET /v1/tracks?ids=...` and `GET /v1/artists?ids=...` (50 items per request), meaning `your_spotify_v2`'s built-in importer works again and single-track / OAuth workarounds are **no longer needed**.
+>
+> **Where this project is still useful:** If you want safer, auditable imports — with automatic full pre-import database backup, server-stop isolation check, post-restart verification, **Undo / Restore**, backup cleanup, and a persistent shared metadata cache across multiple accounts/years — this importer still provides all of those (and as of `v1.1.0` uses Spotify's restored 50-item batch endpoints directly, with automatic fallback if Spotify ever restricts them again).
+
 > **Compatibility:** Built specifically for **`your_spotify_v2`**. It does **not** work with the original `your_spotify` because `your_spotify_v2` uses a different database schema (multi-account support and newer migrations). The importer checks your database version before writing and refuses to touch unsupported databases.
 
 ## What It Does
@@ -18,14 +22,11 @@ Upload the Extended Streaming History archive you requested from Spotify, and th
 4. **Review** exactly how many plays, songs, albums, and artists will be imported (plus any unresolvable songs that will be skipped).
 5. **Safe import with automatic backup:** verifies that your `your_spotify_v2` server is stopped, creates a full verified database backup, imports your history, verifies the result after you restart `your_spotify_v2`, and lets you **Undo** or **Restore from backup** if anything looks wrong.
 
-## Built for Spotify's 2026 Web API Limits
+## Fast & Resilient Spotify API Fetching
 
-Spotify removed batch track/artist lookup endpoints in Development Mode, which makes importing years of listening history slow if every song is fetched one by one. This importer minimizes API calls while keeping full album artwork and artist photos:
-
-- **Reuses existing data:** Reads complete tracks, albums, and artists already in your `your_spotify_v2` database and local cache before calling Spotify.
-- **Optional Fast Mode (Sign in with Spotify):** Optionally connect your Spotify account to pull matching tracks and artist photos in batches from your Spotify library before fetching the rest.
-- **Album-grouped fetching:** When 3 or more uncached songs belong to the same album, fetches the album's tracklist in bulk instead of one request per song.
-- **Smart rate-limit handling:** Automatically waits for Spotify's `Retry-After` window (including multi-day daily quota resets), persists cooldowns across restarts, and slows down automatically when Spotify throttles requests.
+- **50-item batch fetching:** Uses Spotify's Personal Tier batch endpoints (`GET /v1/tracks?ids=...` and `GET /v1/artists?ids=...`) to fetch up to 50 tracks or 50 artist profile photos per request (with automatic fallback to album-grouped / single-item fetching if batch endpoints are ever unavailable).
+- **Reuses existing data:** Reads complete tracks, albums, and artists already in your `your_spotify_v2` database and local `/data/catalog` cache before calling Spotify.
+- **Smart rate-limit handling:** Automatically waits for Spotify's `Retry-After` window (including daily quota resets), persists cooldowns across restarts, and slows down automatically when Spotify throttles requests.
 - **Genre enrichment ready:** Leaves new artists ready for `your_spotify_v2`'s built-in MusicBrainz genre enrichment.
 
 ## Quick Start (Docker)
@@ -58,7 +59,6 @@ To fetch song metadata, album covers, and artist photos from Spotify:
 1. Create an app at [developer.spotify.com/dashboard](https://developer.spotify.com/dashboard) (tick **Web API**) (Requires Spotify Premium).
 2. Add `http://127.0.0.1:8888/callback` as a Redirect URI.
 3. Paste your **Client ID** and **Client Secret** in Step 2 of the importer UI.
-4. *(Optional)* Use **Fast Mode** in Step 2 to pre-fill matching tracks and artist photos from your Spotify library (liked songs, saved albums, your own and collaborative playlists, followed artists, and top tracks & artists) before fetching the remaining songs.
 
 ## Running Tests
 

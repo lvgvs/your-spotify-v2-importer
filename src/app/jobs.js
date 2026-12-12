@@ -194,23 +194,37 @@ export class Jobs{
    known=await this.catalog.knownTrackIds();missing=ids.filter(x=>!known.has(x));
   }
   const finalLookupTotal=Math.max(lookupTotal,missing.length);
-  const uncachedSet=new Set(missing),{groups,singles}=groupTracksByAlbum(h.events,uncachedSet);
+  const uncachedSet=new Set(missing);
   if(await stopped())return;
   job=await this._read(id);job.fetch={...job.fetch,phase:'tracks',tracksTotal:finalLookupTotal,tracksDone:Math.max(0,finalLookupTotal-uncachedSet.size)};await this._write(job);
-  for(const group of groups){
-   const groupRemaining=new Set(group.filter(x=>uncachedSet.has(x)));
-   if(groupRemaining.size<3)continue;
-   const seedId=[...groupRemaining][0],seed=await runCall(()=>this.catalog.fetchTrack(seedId));
-   if(!seed)return;
-   const seedRec=seed.value;
-   uncachedSet.delete(seedId);groupRemaining.delete(seedId);
-   if(seedRec?.status==='ok'&&seedRec.observation?.album?.total_tracks>1&&groupRemaining.size>=2){
-    if(!await runCall(()=>this.catalog.fetchAlbumTracks(seedRec.observation.album,uncachedSet,{groupRemainingIds:groupRemaining})))return;
-   }
+  // Primary path (Spotify Dec 8, 2026 Personal Tier): 50-track batch GET /v1/tracks?ids=...
+  // Falls back automatically to album-grouped + single-track fetching if batch is unavailable.
+  let batchTracksSupported=typeof this.catalog.fetchTracksBatch==='function';
+  while(batchTracksSupported&&uncachedSet.size>=2){
+   const chunk=[...uncachedSet].slice(0,50);
+   const res=await runCall(()=>this.catalog.fetchTracksBatch(chunk));
+   if(!res)return;
+   if(!res.value.supported){batchTracksSupported=false;break;}
+   for(const tid of chunk)uncachedSet.delete(tid);
    job=await this._read(id);job.fetch.tracksDone=Math.max(0,finalLookupTotal-uncachedSet.size);delete job.fetch.waitingUntil;delete job.fetch.waitingReason;await this._write(job);
   }
-  const remaining=[...new Set([...singles,...uncachedSet])].filter(x=>uncachedSet.has(x));
-  if(remaining.length&&!await step(remaining,async x=>{await this.catalog.fetchTrack(x);uncachedSet.delete(x);},'tracks',Math.max(0,finalLookupTotal-remaining.length),finalLookupTotal))return;
+  if(uncachedSet.size>0){
+   const {groups,singles}=groupTracksByAlbum(h.events,uncachedSet);
+   for(const group of groups){
+    const groupRemaining=new Set(group.filter(x=>uncachedSet.has(x)));
+    if(groupRemaining.size<3)continue;
+    const seedId=[...groupRemaining][0],seed=await runCall(()=>this.catalog.fetchTrack(seedId));
+    if(!seed)return;
+    const seedRec=seed.value;
+    uncachedSet.delete(seedId);groupRemaining.delete(seedId);
+    if(seedRec?.status==='ok'&&seedRec.observation?.album?.total_tracks>1&&groupRemaining.size>=2){
+     if(!await runCall(()=>this.catalog.fetchAlbumTracks(seedRec.observation.album,uncachedSet,{groupRemainingIds:groupRemaining})))return;
+    }
+    job=await this._read(id);job.fetch.tracksDone=Math.max(0,finalLookupTotal-uncachedSet.size);delete job.fetch.waitingUntil;delete job.fetch.waitingReason;await this._write(job);
+   }
+   const remaining=[...new Set([...singles,...uncachedSet])].filter(x=>uncachedSet.has(x));
+   if(remaining.length&&!await step(remaining,async x=>{await this.catalog.fetchTrack(x);uncachedSet.delete(x);},'tracks',Math.max(0,finalLookupTotal-remaining.length),finalLookupTotal))return;
+  }
   // Optional details, only when Spotify access is configured: album covers missing
   // from seeded (pre-verified) songs, then artist pictures.
   const canSpotify=typeof this.catalog.hasCredentials==='function'?await this.catalog.hasCredentials():false;
@@ -225,7 +239,22 @@ export class Jobs{
   const artistIds=new Set();
   for(const x of ids){const r=await this.catalog.getTrackRecord(x);if(r?.status==='ok')for(const a of r.documents.artists)artistIds.add(a.id);}
   const needArtists=[];for(const a of artistIds)if(!await this.catalog.getArtistRecord(a))needArtists.push(a);
-  if(canSpotify&&needArtists.length&&!await step(needArtists,x=>this.catalog.fetchArtist(x),'artists',artistIds.size-needArtists.length,artistIds.size))return;
+  if(canSpotify&&needArtists.length){
+   const pendingArtists=[...needArtists];
+   let batchArtistsSupported=typeof this.catalog.fetchArtistsBatch==='function'&&pendingArtists.length>=2;
+   if(batchArtistsSupported){
+    job=await this._read(id);job.fetch={...job.fetch,phase:'artists',artistsTotal:artistIds.size,artistsDone:artistIds.size-pendingArtists.length};await this._write(job);
+    while(batchArtistsSupported&&pendingArtists.length>=2){
+     const chunk=pendingArtists.slice(0,50);
+     const res=await runCall(()=>this.catalog.fetchArtistsBatch(chunk));
+     if(!res)return;
+     if(!res.value.supported){batchArtistsSupported=false;break;}
+     pendingArtists.splice(0,chunk.length);
+     job=await this._read(id);job.fetch.artistsDone=artistIds.size-pendingArtists.length;delete job.fetch.waitingUntil;delete job.fetch.waitingReason;await this._write(job);
+    }
+   }
+   if(pendingArtists.length&&!await step(pendingArtists,x=>this.catalog.fetchArtist(x),'artists',artistIds.size-pendingArtists.length,artistIds.size))return;
+  }
   job=await this._read(id);if(job.state!=='fetching')return;
   job.fetch.phase='done';job.fetch.finishedAt=iso(this.now());job.state='reviewed';await this._write(job);
   await this.prepare(job.owner,id);

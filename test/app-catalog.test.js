@@ -236,3 +236,33 @@ test('catalog: fetchAlbumTracks matches exact IDs, ignores others, stops under 2
  await assert.rejects(c.fetchAlbumTracks({id:'short',uri:'spotify:album:short'},new Set([T1])),Error);
  await assert.rejects(c.fetchAlbumTracks({...album,uri:'spotify:album:other'},new Set([T1])),Error);
 });
+
+test('catalog: fetchTracksBatch & fetchArtistsBatch fetch up to 50 per call, handle null/relinked, and signal fallback on 403',async t=>{
+ const dir=await scratch(t),calls=[];
+ const fetchImpl=async url=>{
+  calls.push(String(url));
+  if(String(url).startsWith('https://accounts.spotify.com/'))return new Response(JSON.stringify({access_token:'tok',expires_in:3600}),{status:200});
+  if(String(url).includes('/v1/tracks?ids=')){
+   assert(!String(url).includes('market='),'no market parameter');
+   return new Response(JSON.stringify({tracks:[rawTrack(T1),null,{...rawTrack(T3),id:T2,uri:'spotify:track:'+T2}]}),{status:200});
+  }
+  if(String(url).includes('/v1/artists?ids=')){
+   return new Response(JSON.stringify({artists:[{id:AR,name:'Artist R',images:[{url:'https://i.scdn.co/image/r',width:300,height:300}]},null]}),{status:200});
+  }
+  return new Response('{}',{status:403});
+ };
+ const c=await Catalog.open({dir,fetchImpl,credentials:creds,paceMs:0,sleep:async()=>{}});
+ const tr=await c.fetchTracksBatch([T1,T2,T3]);
+ assert.deepEqual(tr,{supported:true,ok:1,notFound:1,invalid:1});
+ assert.equal((await c.getTrackRecord(T1)).status,'ok');
+ assert.equal((await c.getTrackRecord(T2)).status,'not_found');
+ assert.equal((await c.getTrackRecord(T3)).status,'invalid');
+ const ar=await c.fetchArtistsBatch([AR,AR2]);
+ assert.deepEqual(ar,{supported:true,ok:1,notFound:1});
+ assert.equal((await c.getArtistRecord(AR)).images[0].url,'https://i.scdn.co/image/r');
+ assert.equal((await c.getArtistRecord(AR2)).status,'not_found');
+ // 403 signals { supported: false } for fallback
+ const c403=await Catalog.open({dir:await scratch(t),fetchImpl:async url=>String(url).startsWith('https://accounts.spotify.com/')?new Response(JSON.stringify({access_token:'tok',expires_in:3600}),{status:200}):new Response('{}',{status:403}),credentials:creds,paceMs:0,sleep:async()=>{}});
+ assert.deepEqual(await c403.fetchTracksBatch([T1]),{supported:false});
+ assert.deepEqual(await c403.fetchArtistsBatch([AR]),{supported:false});
+});
